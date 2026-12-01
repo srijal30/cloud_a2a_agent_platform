@@ -19,3 +19,5 @@ _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001/mcp")
+INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
