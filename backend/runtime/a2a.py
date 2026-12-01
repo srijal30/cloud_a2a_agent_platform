@@ -81,9 +81,6 @@ async def a2a_send(agent_id: str, request: Request,
     if meta.hop_count > MAX_HOPS:
         return _task(rpc.id, rejected_id, meta.root_run_id, "TASK_STATE_REJECTED",
                      f"hop limit reached ({meta.hop_count} > {MAX_HOPS})")
-    if meta.skill_id not in {s.id for s in agent.skills}:
-        return _task(rpc.id, rejected_id, meta.root_run_id, "TASK_STATE_REJECTED",
-                     f"agent {agent_id} has no skill {meta.skill_id!r}")
 
     try:
         outcome = await service.start_run(service.RunRequest(

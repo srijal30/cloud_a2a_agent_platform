@@ -1,7 +1,4 @@
-"""Storage models: the Firestore schema (see D9). Every write goes through these.
-
-Only the collections in use so far are defined; the rest arrive in step 5.
-"""
+"""Storage models: the Firestore schema (see D9). Every write goes through these."""
 
 from datetime import datetime, timezone
 from typing import Literal
@@ -26,20 +23,12 @@ class PermissionsDoc(BaseModel):
     updated_at: datetime = Field(default_factory=utcnow)
 
 
-class Skill(BaseModel):
-    id: str
-    name: str
-    description: str
-    tags: list[str] = Field(default_factory=list)
-
-
 class AgentDoc(BaseModel):
     owner_uid: str
     name: str
     description: str
     instructions: str
     model: str | None = None  # None = GEMINI_MODEL default
-    skills: list[Skill] = Field(default_factory=list)
     schedule: dict | None = None
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -72,11 +61,13 @@ class MessageDoc(BaseModel):
 
 
 class NoteDoc(BaseModel):
+    """A user-owned note. Agents reach it only through note:<name>:read|write grants."""
     owner_uid: str
-    agent_id: str
-    key: str
-    text: str
+    name: str                  # unique per owner, fixed once created: lowercase letters, digits, '-'
+    text: str = ""
+    created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
+    updated_by: str = "user"   # "user", or "agent:<agent_id>"
 
 
 class EventDoc(BaseModel):

@@ -1,6 +1,8 @@
 """runs/{run_id} and runs/{run_id}/messages/{seq}. Written by the backend only."""
 
-from db.client import get_client, where
+from datetime import datetime
+
+from db.client import get_client, newest_first, where
 from db.models import MessageDoc, RunDoc, utcnow
 
 COLLECTION = "runs"
@@ -25,6 +27,15 @@ def list_runs_by_root(owner_uid: str, root_run_id: str) -> list[tuple[str, RunDo
                   "root_run_id", "==", root_run_id)
     found = [(snap.id, RunDoc(**snap.to_dict())) for snap in query.stream()]
     return sorted(found, key=lambda pair: pair[1].started_at)
+
+
+def list_recent_runs(owner_uid: str, limit: int, before: datetime | None = None,
+                     agent_id: str | None = None) -> list[tuple[str, RunDoc]]:
+    """Newest first, one page. Pass the last page's oldest started_at as `before` for the next page."""
+    query = where(get_client().collection(COLLECTION), "owner_uid", "==", owner_uid)
+    if agent_id:
+        query = where(query, "agent_id", "==", agent_id)
+    return [(s.id, RunDoc(**s.to_dict())) for s in newest_first(query, "started_at", limit, before).stream()]
 
 
 def finish_run(run_id: str, status: str, output: str | None, error: str | None, step_count: int) -> None:

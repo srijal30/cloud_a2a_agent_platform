@@ -1,0 +1,30 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "runs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "owner_uid", "order": "ASCENDING"},
+        {"fieldPath": "started_at", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "runs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "owner_uid", "order": "ASCENDING"},
+        {"fieldPath": "agent_id", "order": "ASCENDING"},
+        {"fieldPath": "started_at", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "events",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "owner_uid", "order": "ASCENDING"},
+        {"fieldPath": "ts", "order": "DESCENDING"}
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

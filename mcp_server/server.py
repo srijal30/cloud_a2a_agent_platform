@@ -22,19 +22,20 @@ from mcp_server.tools import a2a, notes, web
 mcp = MCPServer("agent-platform-tools")
 
 
-def register(fn: Callable[..., Awaitable[Any]], key_fn: Callable[[dict], str] | None = None,
+def register(fn: Callable[..., Awaitable[Any]], keys_fn: Callable[[dict], list[str]] | None = None,
              kind: str = "mcp") -> None:
     """Expose fn as an MCP tool whose every call goes through run_guarded.
 
     The handler takes fn's own parameters (so the input schema is generated from fn)
-    plus the MCP Context, which carries the request headers. The permission key is
-    mcp:<tool name>, or key_fn(arguments) for tools whose key depends on the call.
+    plus the MCP Context, which carries the request headers. The permission keys are
+    [mcp:<tool name>], or keys_fn(arguments) for tools that also need a per-resource key
+    (a note, another agent). Every key must be granted.
     """
     name = fn.__name__
 
     async def handler(ctx: Context, **kwargs: Any) -> CallToolResult:
-        perm_key = key_fn(kwargs) if key_fn else f"mcp:{name}"
-        outcome = await run_guarded(name, perm_key, fn, kwargs, ctx.headers or {}, kind=kind)
+        keys = keys_fn(kwargs) if keys_fn else [f"mcp:{name}"]
+        outcome = await run_guarded(name, keys, fn, kwargs, ctx.headers or {}, kind=kind)
         return CallToolResult(content=[TextContent(type="text", text=outcome.text)], is_error=outcome.is_error)
 
     sig = inspect.signature(fn)
@@ -48,10 +49,12 @@ def register(fn: Callable[..., Awaitable[Any]], key_fn: Callable[[dict], str] | 
 
 register(web.web_search)
 register(web.web_fetch)
-register(notes.notes_read)
-register(notes.notes_write)
+register(notes.notes_list)
+register(notes.notes_read, keys_fn=notes.permission_keys("notes_read"))
+register(notes.notes_write, keys_fn=notes.permission_keys("notes_write"))
+register(notes.notes_append, keys_fn=notes.permission_keys("notes_append"))
 register(a2a.list_agents)
-register(a2a.send_to_agent, key_fn=a2a.permission_key, kind="a2a")
+register(a2a.call_agent, keys_fn=a2a.permission_keys, kind="a2a")
 
 
 class InternalTokenMiddleware:

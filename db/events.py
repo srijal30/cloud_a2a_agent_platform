@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from db.client import get_client, where
+from db.client import get_client, newest_first, where
 from db.models import EventDoc
 
 COLLECTION = "events"
@@ -10,6 +10,12 @@ COLLECTION = "events"
 
 def add_event(event: EventDoc) -> None:
     get_client().collection(COLLECTION).add(event.model_dump())
+
+
+def list_recent_events(owner_uid: str, limit: int, before: datetime | None = None) -> list[tuple[str, EventDoc]]:
+    """Newest first, one page. Pass the last page's oldest ts as `before` for the next page."""
+    query = where(get_client().collection(COLLECTION), "owner_uid", "==", owner_uid)
+    return [(s.id, EventDoc(**s.to_dict())) for s in newest_first(query, "ts", limit, before).stream()]
 
 
 def list_events_by_root(owner_uid: str, root_run_id: str, after: datetime | None = None) -> list[tuple[str, EventDoc]]:

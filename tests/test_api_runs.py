@@ -11,7 +11,7 @@ from backend.runtime.loop import CallResult
 from db import runs
 from db.models import RunDoc, utcnow
 
-AGENT = {"name": "Helper", "instructions": "Help.", "skills": []}
+AGENT = {"name": "Helper", "description": "Helps.", "instructions": "Help."}
 
 
 class ScriptedLLM:

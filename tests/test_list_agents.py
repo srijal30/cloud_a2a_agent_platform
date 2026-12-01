@@ -1,22 +1,19 @@
-"""list_agents tool tests with fake storage and permissions. No Firestore."""
+"""list_agents tool tests with fake storage and grants. No Firestore."""
 
 import asyncio
 
 import pytest
 
-from db.models import AgentDoc, Skill
+from db.models import AgentDoc
 from mcp_server import guard, permissions
 from mcp_server.tools import a2a
 
 
-def agent(name, *skill_ids):
-    return AgentDoc(owner_uid="u1", name=name, description=f"{name} agent", instructions="...",
-                    skills=[Skill(id=s, name=s, description=f"does {s}") for s in skill_ids])
+def agent(name):
+    return AgentDoc(owner_uid="u1", name=name, description=f"{name} agent", instructions="...")
 
 
-AGENTS = [("researcher", agent("Researcher", "research")),
-          ("writer", agent("Writer", "write_summary", "publish")),
-          ("mute", agent("Mute"))]
+AGENTS = [("researcher", agent("Researcher")), ("writer", agent("Writer")), ("editor", agent("Editor"))]
 
 
 @pytest.fixture(autouse=True)
@@ -37,20 +34,13 @@ def grant(monkeypatch, grants):
     monkeypatch.setattr(permissions, "load_grants", lambda agent_id: grants if agent_id == "researcher" else {})
 
 
-def test_lists_other_agents_of_same_owner(setup, monkeypatch):
-    grant(monkeypatch, {"a2a:writer:write_summary": True, "a2a:writer:publish": True, "a2a:researcher:research": True})
+def test_lists_only_agents_the_caller_may_call(setup, monkeypatch):
+    grant(monkeypatch, {"a2a:writer": True, "a2a:editor": False, "a2a:researcher": True})
     out = asyncio.run(a2a.list_agents())
     assert setup == ["u1"]
-    assert [a["agent_id"] for a in out] == ["writer"]  # not itself, not agents without skills
-    assert [s["id"] for s in out[0]["skills"]] == ["write_summary", "publish"]
+    assert out == [{"agent_id": "writer", "name": "Writer", "description": "Writer agent"}]  # never itself
 
 
-def test_hides_skills_not_granted_or_turned_off(monkeypatch):
-    grant(monkeypatch, {"a2a:writer:write_summary": True, "a2a:writer:publish": False})
-    out = asyncio.run(a2a.list_agents())
-    assert [s["id"] for s in out[0]["skills"]] == ["write_summary"]
-
-
-def test_hides_agents_with_no_allowed_skills(monkeypatch):
-    grant(monkeypatch, {"mcp:web_search": True})
+def test_empty_without_a2a_grants(monkeypatch):
+    grant(monkeypatch, {"mcp:list_agents": True, "mcp:call_agent": True})
     assert asyncio.run(a2a.list_agents()) == []

@@ -8,10 +8,10 @@ import re
 
 from backend import config
 from backend.agents.schemas import (AgentCard, AgentCardSkill, AgentCreate, AgentInterface, AgentOut, AgentUpdate,
-                                    PERMISSION_KEY_PATTERN, PermissionsOut, SkillIn, ToolOut)
+                                    PERMISSION_KEY_PATTERN, PermissionsOut, ToolOut)
 from backend.errors import ApiError, not_found
 from db import agents, permissions
-from db.models import AgentDoc, PermissionsDoc, Skill, utcnow
+from db.models import AgentDoc, PermissionsDoc, utcnow
 
 A2A_PROTOCOL_VERSION = "1.0"
 _KEY_RE = re.compile(PERMISSION_KEY_PATTERN)
@@ -19,8 +19,7 @@ _KEY_RE = re.compile(PERMISSION_KEY_PATTERN)
 
 def _out(agent_id: str, agent: AgentDoc) -> AgentOut:
     return AgentOut(id=agent_id, name=agent.name, description=agent.description, instructions=agent.instructions,
-                    model=agent.model, skills=[SkillIn(**s.model_dump()) for s in agent.skills],
-                    created_at=agent.created_at, updated_at=agent.updated_at)
+                    model=agent.model, created_at=agent.created_at, updated_at=agent.updated_at)
 
 
 async def get_agent(agent_id: str) -> AgentDoc | None:
@@ -48,8 +47,7 @@ async def get_owned_agent(owner_uid: str, agent_id: str) -> AgentOut:
 
 async def create_agent(owner_uid: str, body: AgentCreate) -> AgentOut:
     doc = AgentDoc(owner_uid=owner_uid, name=body.name, description=body.description,
-                   instructions=body.instructions, model=body.model,
-                   skills=[Skill(**s.model_dump()) for s in body.skills])
+                   instructions=body.instructions, model=body.model)
     agent_id = await asyncio.to_thread(agents.create_agent, doc)
     # A new agent is granted nothing.
     await asyncio.to_thread(permissions.replace_permissions, agent_id,
@@ -109,8 +107,7 @@ async def list_tools(owner_uid: str) -> list[ToolOut]:
 
     specs = await runtime_service.list_tools(owner_uid)
     return [ToolOut(name=t.name, description=t.description, input_schema=t.input_schema,
-                    permission_key=None if t.name == "send_to_agent" else f"mcp:{t.name}")
-            for t in specs]
+                    permission_key=f"mcp:{t.name}") for t in specs]
 
 
 # --- A2A Agent Card ---
@@ -130,6 +127,6 @@ async def get_agent_card(agent_id: str) -> AgentCard | None:
         supportedInterfaces=[AgentInterface(url=a2a_url(agent_id), protocolBinding="JSONRPC",
                                             protocolVersion=A2A_PROTOCOL_VERSION)],
         version="0.1.0",
-        skills=[AgentCardSkill(id=s.id, name=s.name, description=s.description, tags=s.tags)
-                for s in agent.skills],
+        # A2A cards list skills; ours has one, generated from the agent's name and description.
+        skills=[AgentCardSkill(id="general", name=agent.name, description=agent.description)],
     )

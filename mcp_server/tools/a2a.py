@@ -1,8 +1,8 @@
-"""Agent-to-agent tools.
+"""Connected-agent tools.
 
-list_agents: which agents (and skills) the caller may hand work to.
-send_to_agent: hand work to another agent over A2A (JSON-RPC SendMessage, A2A 1.0.0 subset).
-    Permission key a2a:<agent_id>:<skill_id>, checked by the guard before this runs.
+list_agents: which agents the caller may call (key mcp:list_agents; filtered by a2a:<agent_id> grants).
+call_agent: give another agent a task over A2A (JSON-RPC SendMessage, A2A 1.0.0 subset).
+    Needs mcp:call_agent and a2a:<agent_id>, both checked by the guard before this runs.
 """
 
 import asyncio
@@ -19,8 +19,8 @@ TIMEOUT = httpx.Timeout(600.0, connect=10.0)  # the other agent runs a whole loo
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 
 
-def permission_key(args: dict) -> str:
-    return f"a2a:{args.get('agent_id', '')}:{args.get('skill_id', '')}"
+def permission_keys(args: dict) -> list[str]:
+    return ["mcp:call_agent", f"a2a:{args.get('agent_id', '')}"]
 
 
 def _texts(parts: list[dict]) -> str:
@@ -28,35 +28,27 @@ def _texts(parts: list[dict]) -> str:
 
 
 async def list_agents() -> list[dict]:
-    """List the other agents you can hand work to with send_to_agent: their agent_id, name,
-    description and skills. Only skills you are allowed to use are shown."""
+    """List the other agents you can give tasks to with call_agent: their agent_id, name and description
+    (what they do). Only agents you are allowed to call are shown."""
     ident = current_identity()
-    found = await asyncio.to_thread(agents.list_agents_by_owner, ident.owner_uid)
-    grants = await asyncio.to_thread(permissions.load_grants, ident.agent_id)  # one read for all skills
-    out = []
-    for agent_id, agent in found:
-        if agent_id == ident.agent_id:
-            continue
-        skills = [{"id": s.id, "name": s.name, "description": s.description} for s in agent.skills
-                  if permissions.decide(grants, f"a2a:{agent_id}:{s.id}").allow]
-        if skills:
-            out.append({"agent_id": agent_id, "name": agent.name, "description": agent.description,
-                        "skills": skills})
-    return out
+    found, grants = await asyncio.gather(asyncio.to_thread(agents.list_agents_by_owner, ident.owner_uid),
+                                         asyncio.to_thread(permissions.load_grants, ident.agent_id))
+    return [{"agent_id": agent_id, "name": agent.name, "description": agent.description}
+            for agent_id, agent in found
+            if agent_id != ident.agent_id and permissions.decide(grants, f"a2a:{agent_id}").allow]
 
 
-async def send_to_agent(agent_id: str, skill_id: str, message: str) -> dict:
-    """Ask another agent to do a task using one of its skills (find them with list_agents).
-    Put everything the other agent needs in the message; it cannot see your conversation.
-    Waits for it to finish and returns {reply}."""
-    if not _ID_RE.match(agent_id) or not _ID_RE.match(skill_id):
-        raise ValueError("agent_id and skill_id must be letters, digits, '_' or '-'")
+async def call_agent(agent_id: str, message: str) -> dict:
+    """Give another agent a task (find agents with list_agents). Put everything it needs in the message:
+    it cannot see your conversation. Waits for it to finish and returns {reply}."""
+    if not _ID_RE.match(agent_id):
+        raise ValueError("agent_id must be letters, digits, '_' or '-'")
     ident = current_identity()
     body = {
         "jsonrpc": "2.0", "id": uuid.uuid4().hex, "method": "SendMessage",
         "params": {"message": {
             "role": "ROLE_USER", "messageId": uuid.uuid4().hex, "parts": [{"text": message}],
-            "metadata": {"skill_id": skill_id, "owner_uid": ident.owner_uid, "hop_count": ident.hop_count + 1,
+            "metadata": {"owner_uid": ident.owner_uid, "hop_count": ident.hop_count + 1,
                          "parent_run_id": ident.run_id, "root_run_id": ident.root_run_id},
         }},
     }

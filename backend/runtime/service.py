@@ -180,6 +180,16 @@ async def list_messages(owner_uid: str, run_id: str) -> list[MessageOut]:
     return [MessageOut(**m.model_dump(exclude={"raw"})) for m in msgs]
 
 
+async def list_recent_runs(owner_uid: str, limit: int, before: datetime | None, agent_id: str | None) -> list[RunOut]:
+    found = await asyncio.to_thread(runs.list_recent_runs, owner_uid, limit, before, agent_id)
+    return [await asyncio.to_thread(_run_out, rid, run) for rid, run in found]
+
+
+async def list_recent_events(owner_uid: str, limit: int, before: datetime | None) -> list[EventOut]:
+    found = await asyncio.to_thread(events.list_recent_events, owner_uid, limit, before)
+    return [EventOut(id=eid, **e.model_dump(exclude={"owner_uid"})) for eid, e in found]
+
+
 async def list_events(owner_uid: str, root_run_id: str, after: datetime | None) -> EventsOut:
     root = await get_run(owner_uid, root_run_id)  # 404 unless it's the caller's workflow
     found = await asyncio.to_thread(events.list_events_by_root, owner_uid, root_run_id, after)

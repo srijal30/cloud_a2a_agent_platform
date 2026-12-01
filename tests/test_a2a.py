@@ -7,12 +7,11 @@ from backend import config
 from backend.agents import service as agents_service
 from backend.main import app
 from backend.runtime import service
-from db.models import AgentDoc, Skill
-from mcp_server.tools.a2a import permission_key
+from db.models import AgentDoc
+from mcp_server.tools.a2a import permission_keys
 
 TOKEN = "test-token"
-WRITER = AgentDoc(owner_uid="u1", name="Writer", description="Writes.", instructions="Write.",
-                  skills=[Skill(id="write_summary", name="Write summary", description="Summarize.")])
+WRITER = AgentDoc(owner_uid="u1", name="Writer", description="Writes summaries.", instructions="Write.")
 
 
 @pytest.fixture
@@ -42,7 +41,7 @@ def runs(monkeypatch):
 
 
 def send(client, text="Summarize this", method="SendMessage", token=TOKEN, agent="w1", **meta):
-    metadata = {"skill_id": "write_summary", "owner_uid": "u1", "hop_count": 1,
+    metadata = {"owner_uid": "u1", "hop_count": 1,
                 "parent_run_id": "run-1", "root_run_id": "run-1", **meta}
     body = {"jsonrpc": "2.0", "id": "req-1", "method": method,
             "params": {"message": {"role": "ROLE_USER", "messageId": "m1", "parts": [{"text": text}],
@@ -77,12 +76,6 @@ def test_hop_limit_rejects_without_running(client, runs):
     assert runs == []
 
 
-def test_unknown_skill_rejected(client, runs):
-    task = send(client, skill_id="draw").json()["result"]["task"]
-    assert task["status"]["state"] == "TASK_STATE_REJECTED"
-    assert runs == []
-
-
 @pytest.mark.parametrize("kwargs", [{"agent": "nope"}, {"owner_uid": "someone-else"}])
 def test_unknown_or_other_owners_agent(client, runs, kwargs):
     err = send(client, **kwargs).json()["error"]
@@ -110,10 +103,10 @@ def test_agent_card(client):
     card = client.get("/agents/w1/.well-known/agent-card.json").json()
     assert card["supportedInterfaces"] == [{"url": "http://agents.test/agents/w1/a2a",
                                             "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}]
-    assert card["skills"][0]["id"] == "write_summary"
+    assert card["skills"] == [{"id": "general", "name": "Writer", "description": "Writes summaries.", "tags": []}]
     assert card["defaultInputModes"] == ["text/plain"]
     assert client.get("/agents/nope/.well-known/agent-card.json").status_code == 404
 
 
-def test_send_to_agent_permission_key():
-    assert permission_key({"agent_id": "w1", "skill_id": "write_summary"}) == "a2a:w1:write_summary"
+def test_call_agent_needs_tool_and_target_keys():
+    assert permission_keys({"agent_id": "w1", "message": "hi"}) == ["mcp:call_agent", "a2a:w1"]

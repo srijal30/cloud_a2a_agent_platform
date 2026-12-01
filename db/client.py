@@ -24,6 +24,37 @@ def where(query, field: str, op: str, value):
     return query.where(filter=FieldFilter(field, op, value))
 
 
+def newest_first(query, field: str, limit: int, before=None):
+    """Order by field descending, optionally only values < before (paging), take limit.
+    Combined with an equality filter this needs a composite index (firestore.indexes.json)."""
+    if before is not None:
+        query = query.where(filter=FieldFilter(field, "<", before))
+    return query.order_by(field, direction=firestore.Query.DESCENDING).limit(limit)
+
+
+def create_unless_exists(ref, data: dict) -> bool:
+    """Creates the document. Returns False, writing nothing, if it already exists."""
+    try:
+        ref.create(data)
+        return True
+    except AlreadyExists:
+        return False
+
+
+def update_in_transaction(ref, change) -> dict | None:
+    """Read-modify-write in a transaction: change(current_dict) returns the fields to update.
+    Returns the updated fields, or None if the document doesn't exist."""
+    @firestore.transactional
+    def run(transaction):
+        snap = ref.get(transaction=transaction)
+        if not snap.exists:
+            return None
+        fields = change(snap.to_dict())
+        transaction.update(ref, fields)
+        return fields
+    return run(get_client().transaction())
+
+
 def commit_unless_exists(batch) -> bool:
     """Commits a write batch. Returns False, writing nothing, if a create() in it hit an existing doc."""
     try:

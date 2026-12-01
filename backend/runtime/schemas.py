@@ -85,8 +85,7 @@ class SendMessageParams(BaseModel):
 
 
 class HandoffMetadata(BaseModel):
-    """Our keys in message.metadata, set by the MCP service's send_to_agent."""
-    skill_id: str
+    """Our keys in message.metadata, set by the MCP service's call_agent."""
     owner_uid: str
     hop_count: int
     parent_run_id: str | None = None

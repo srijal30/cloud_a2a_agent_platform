@@ -4,35 +4,27 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
-# mcp:<tool_name> or a2a:<target_agent_id>:<skill_id>
-PERMISSION_KEY_PATTERN = r"^(mcp:[a-z0-9_]{1,64}|a2a:[A-Za-z0-9_-]{1,64}:[A-Za-z0-9_-]{1,64})$"
+# mcp:<tool_name>, a2a:<agent_id>, note:<note_name>:read, note:<note_name>:write
+PERMISSION_KEY_PATTERN = (r"^(mcp:[a-z0-9_]{1,64}|a2a:[A-Za-z0-9_-]{1,64}"
+                          r"|note:[a-z0-9][a-z0-9-]{0,63}:(read|write))$")
 
 # --- Agents ---
 
 
-class SkillIn(BaseModel):
-    id: str = Field(pattern=ID_PATTERN)
-    name: str = Field(min_length=1, max_length=100)
-    description: str = Field(default="", max_length=1000)
-    tags: list[str] = Field(default_factory=list, max_length=20)
-
-
 class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    description: str = Field(default="", max_length=1000)
+    description: str = Field(min_length=1, max_length=1000,
+                             description="What the agent does. Other agents read this to decide whether to call it.")
     instructions: str = Field(min_length=1, max_length=20_000, description="The agent's system prompt.")
     model: str | None = Field(default=None, max_length=100, description="null = the server's default model.")
-    skills: list[SkillIn] = Field(default_factory=list, max_length=20)
 
 
 class AgentUpdate(BaseModel):
     """Only the fields present are changed."""
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, min_length=1, max_length=1000)
     instructions: str | None = Field(default=None, min_length=1, max_length=20_000)
     model: str | None = Field(default=None, max_length=100)
-    skills: list[SkillIn] | None = Field(default=None, max_length=20)
 
 
 class AgentOut(BaseModel):
@@ -41,7 +33,6 @@ class AgentOut(BaseModel):
     description: str
     instructions: str
     model: str | None
-    skills: list[SkillIn]
     created_at: datetime
     updated_at: datetime
 
@@ -71,8 +62,8 @@ class GrantSet(BaseModel):
 class ToolOut(BaseModel):
     name: str
     description: str
-    permission_key: str | None = Field(
-        description="mcp:<name>, or null for send_to_agent, whose keys are a2a:<agent_id>:<skill_id>.")
+    permission_key: str = Field(description="mcp:<name>. Notes tools and call_agent also need a per-note or "
+                                            "per-agent key (note:<name>:read|write, a2a:<agent_id>).")
     input_schema: dict
 
 

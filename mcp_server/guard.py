@@ -64,23 +64,28 @@ async def _write_event(event: EventDoc) -> None:
         log.exception("failed to write event")
 
 
-async def run_guarded(tool_name: str, key: str, fn: Callable[..., Awaitable[Any]],
+async def run_guarded(tool_name: str, keys: str | list[str], fn: Callable[..., Awaitable[Any]],
                       kwargs: dict, headers: Mapping[str, str], kind: str = "mcp") -> ToolOutcome:
+    """keys: every permission key the call needs (e.g. the tool's key and the note's key); all must be granted."""
+    keys = [keys] if isinstance(keys, str) else keys
     ident = identity_from_headers(headers)
     _identity.set(ident)
     try:
-        decision = await asyncio.to_thread(permissions.check_permission, ident.agent_id, key)
+        decision = await asyncio.to_thread(permissions.check_permission, ident.agent_id, keys)
     except Exception as e:  # can't read grants: fail closed
         log.exception("permission check failed")
-        decision = permissions.Decision(allow=False, reason=f"permission check failed: {type(e).__name__}")
+        decision = permissions.Decision(allow=False, reason=f"permission check failed: {type(e).__name__}",
+                                        key=keys[0])
+    # The event names the key that decided: the one that failed, or the most specific one granted.
+    target = decision.key or keys[-1]
 
     def event(**fields) -> EventDoc:
         return EventDoc(owner_uid=ident.owner_uid, agent_id=ident.agent_id, run_id=ident.run_id,
-                        root_run_id=ident.root_run_id, kind=kind, action=tool_name, target=key, **fields)
+                        root_run_id=ident.root_run_id, kind=kind, action=tool_name, target=target, **fields)
 
     if not decision.allow:
         await _write_event(event(decision="denied", reason=decision.reason))
-        return ToolOutcome(json.dumps({"error": "permission_denied", "key": key,
+        return ToolOutcome(json.dumps({"error": "permission_denied", "key": target,
                                        "message": decision.reason}), is_error=True)
 
     start = time.monotonic()

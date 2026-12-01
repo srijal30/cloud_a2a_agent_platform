@@ -8,8 +8,7 @@ from backend import config
 from backend.runtime import service as runtime_service
 from backend.runtime.llm.base import ToolSpec
 
-AGENT = {"name": "Writer", "description": "Writes.", "instructions": "Write well.",
-         "skills": [{"id": "write_summary", "name": "Write summary", "description": "Summarize."}]}
+AGENT = {"name": "Writer", "description": "Writes.", "instructions": "Write well."}
 
 
 def reg_body(username=None, key="test-registration-key"):
@@ -85,7 +84,8 @@ def test_agent_crud(api, register):
     agent_id = created.json()["id"]
 
     assert [a["id"] for a in api.get("/api/agents", headers=h).json()] == [agent_id]
-    assert api.get(f"/api/agents/{agent_id}", headers=h).json()["skills"][0]["id"] == "write_summary"
+    got = api.get(f"/api/agents/{agent_id}", headers=h).json()
+    assert got["name"] == "Writer" and "skills" not in got
 
     patched = api.patch(f"/api/agents/{agent_id}", json={"description": "Writes better."}, headers=h).json()
     assert patched["description"] == "Writes better." and patched["instructions"] == "Write well."
@@ -114,8 +114,8 @@ def test_other_users_agents_are_invisible(api, register):
 
 def test_agent_validation(api, register):
     h = register()
-    resp = api.post("/api/agents", json={**AGENT, "skills": [{"id": "bad id!", "name": "x"}]}, headers=h)
-    assert resp.status_code == 422
+    resp = api.post("/api/agents", json={**AGENT, "description": ""}, headers=h)
+    assert resp.status_code == 422 and "description" in resp.json()["error"]["message"]
 
 
 # --- Permissions ---
@@ -127,8 +127,9 @@ def test_set_and_replace_grants(api, register):
     url = f"/api/agents/{agent_id}/permissions"
 
     api.patch(url, json={"key": "mcp:web_search", "value": True}, headers=h)
-    out = api.patch(url, json={"key": "a2a:demo-writer:write_summary", "value": False}, headers=h).json()
-    assert out["grants"] == {"mcp:web_search": True, "a2a:demo-writer:write_summary": False}
+    api.patch(url, json={"key": "note:research-log:write", "value": True}, headers=h)
+    out = api.patch(url, json={"key": "a2a:demo-writer", "value": False}, headers=h).json()
+    assert out["grants"] == {"mcp:web_search": True, "note:research-log:write": True, "a2a:demo-writer": False}
     assert out["updated_by"]
 
     out = api.put(url, json={"grants": {"mcp:notes_read": True}}, headers=h).json()
@@ -136,7 +137,8 @@ def test_set_and_replace_grants(api, register):
     assert api.get(url, headers=h).json()["grants"] == {"mcp:notes_read": True}
 
 
-@pytest.mark.parametrize("key", ["web_search", "mcp:Web.Search", "a2a:only-agent", "admin:all"])
+@pytest.mark.parametrize("key", ["web_search", "mcp:Web.Search", "a2a:agent:skill", "note:Log:read",
+                                 "note:log:delete", "note:log", "admin:all"])
 def test_invalid_permission_keys_rejected(api, register, key):
     h = register()
     agent_id = api.post("/api/agents", json=AGENT, headers=h).json()["id"]
@@ -151,9 +153,9 @@ def test_invalid_permission_keys_rejected(api, register, key):
 def test_tools_list_has_permission_keys(api, register, monkeypatch):
     async def fake_list_tools(owner_uid):
         return [ToolSpec("web_search", "Search.", {"type": "object"}),
-                ToolSpec("send_to_agent", "Hand off.", {"type": "object"})]
+                ToolSpec("call_agent", "Call an agent.", {"type": "object"})]
 
     monkeypatch.setattr(runtime_service, "list_tools", fake_list_tools)
     tools = api.get("/api/tools", headers=register()).json()
     assert [(t["name"], t["permission_key"]) for t in tools] == [("web_search", "mcp:web_search"),
-                                                                 ("send_to_agent", None)]
+                                                                 ("call_agent", "mcp:call_agent")]

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from backend.deps import CurrentUser, current_user
 from backend.errors import not_found
 from backend.runtime import service
-from backend.runtime.schemas import EventsOut, MessageOut, RunCreate, RunOut, RunStarted
+from backend.runtime.schemas import EventOut, EventsOut, MessageOut, RunCreate, RunOut, RunStarted
 
 router = APIRouter(prefix="/api")
 
@@ -19,6 +19,12 @@ async def start_run(agent_id: str, body: RunCreate, user: CurrentUser = Depends(
             agent_id=agent_id, input=body.input, trigger="manual", owner_uid=user.uid))
     except service.AgentNotFound:
         raise not_found("agent not found") from None
+
+
+@router.get("/runs/recent", response_model=list[RunOut])
+async def recent_runs(limit: int = Query(20, ge=1, le=100), before: datetime | None = None,
+                      agent_id: str | None = None, user: CurrentUser = Depends(current_user)) -> list[RunOut]:
+    return await service.list_recent_runs(user.uid, limit, before, agent_id)
 
 
 @router.get("/runs", response_model=list[RunOut])
@@ -34,6 +40,12 @@ async def get_run(run_id: str, user: CurrentUser = Depends(current_user)) -> Run
 @router.get("/runs/{run_id}/messages", response_model=list[MessageOut])
 async def list_messages(run_id: str, user: CurrentUser = Depends(current_user)) -> list[MessageOut]:
     return await service.list_messages(user.uid, run_id)
+
+
+@router.get("/events/recent", response_model=list[EventOut])
+async def recent_events(limit: int = Query(50, ge=1, le=200), before: datetime | None = None,
+                        user: CurrentUser = Depends(current_user)) -> list[EventOut]:
+    return await service.list_recent_events(user.uid, limit, before)
 
 
 @router.get("/events", response_model=EventsOut)
