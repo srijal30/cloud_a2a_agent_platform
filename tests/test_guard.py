@@ -15,7 +15,23 @@ HEADERS = {"X-Agent-Id": "a1", "X-Run-Id": "r1", "X-Hop-Count": "2", "X-Owner-Ui
 def written(monkeypatch):
     events = []
     monkeypatch.setattr(guard.events, "add_event", events.append)
+    monkeypatch.setattr(permissions, "load_grants", lambda agent_id: {"mcp:tool_x": True})
     return events
+
+
+def test_failed_permission_read_denies(written, monkeypatch):
+    def broken(agent_id):
+        raise RuntimeError("firestore down")
+
+    monkeypatch.setattr(permissions, "load_grants", broken)
+    ran = []
+
+    async def tool():
+        ran.append(True)
+
+    out = run(tool)
+    assert out.is_error and not ran
+    assert written[0].decision == "denied" and "permission check failed" in written[0].reason
 
 
 def run(fn, kwargs=None, headers=HEADERS):
@@ -64,6 +80,7 @@ def test_event_write_failure_does_not_break_tool(monkeypatch):
         raise RuntimeError("firestore down")
 
     monkeypatch.setattr(guard.events, "add_event", boom)
+    monkeypatch.setattr(permissions, "load_grants", lambda agent_id: {"mcp:tool_x": True})
 
     async def tool():
         return "fine"

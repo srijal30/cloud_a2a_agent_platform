@@ -32,12 +32,13 @@ async def list_agents() -> list[dict]:
     description and skills. Only skills you are allowed to use are shown."""
     ident = current_identity()
     found = await asyncio.to_thread(agents.list_agents_by_owner, ident.owner_uid)
+    grants = await asyncio.to_thread(permissions.load_grants, ident.agent_id)  # one read for all skills
     out = []
     for agent_id, agent in found:
         if agent_id == ident.agent_id:
             continue
         skills = [{"id": s.id, "name": s.name, "description": s.description} for s in agent.skills
-                  if permissions.check_permission(ident.agent_id, f"a2a:{agent_id}:{s.id}").allow]
+                  if permissions.decide(grants, f"a2a:{agent_id}:{s.id}").allow]
         if skills:
             out.append({"agent_id": agent_id, "name": agent.name, "description": agent.description,
                         "skills": skills})

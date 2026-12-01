@@ -6,37 +6,251 @@ at `/openapi.json` and a try-it page at `/docs`; if they disagree with this file
 
 ## Conventions
 
-- All routes take and return JSON.
-- Errors on `/api` routes: `{"error": {"code": "...", "message": "..."}}` *(under construction, step 5)*.
-- Auth: every `/api` route except register and login needs `Authorization: Bearer <token>`. A 401 means
-  "log in again". *(under construction, step 5)*
+- All routes take and return JSON. Timestamps are ISO 8601 UTC.
+- **Auth:** every `/api` route except register and login needs `Authorization: Bearer <token>`. Tokens last
+  12 hours. Any `401` means "log in again": send the user back to the login page.
+- **Errors** on every route except the A2A JSON-RPC body: `{"error": {"code": "...", "message": "..."}}`.
+  Common codes: `unauthorized` (401), `not_found` (404), `validation_error` (422, message names the field),
+  plus route-specific codes listed below.
+- **Ownership:** you only ever see your own agents, runs and events. Another user's agent is a `404`, not a `403`.
 - Run status values: `running`, `done`, `failed`.
-- Live activity: poll `GET /api/events?root_run_id=...&after=<last ts>` every second until the root run
-  is `done` or `failed`. *(under construction, step 5)*
+- **Live activity (polling pattern):** after starting a run, call
+  `GET /api/events?root_run_id=<root_run_id>&after=<ts of the last event you have>` every second (omit `after`
+  the first time). Append the returned events and stop when `root_status` is no longer `running`; then read the
+  output from `GET /api/runs/<root_run_id>`.
 
-## Frontend API (under construction, step 5)
+## Frontend API
 
-Planned shapes are in the design doc (D10). Each will be documented here as it is built.
+| Method and path | Purpose | Status |
+| --- | --- | --- |
+| `POST /api/auth/register` | Create a user, returns a token | built |
+| `POST /api/auth/login` | Returns a token | built |
+| `GET /api/me` | Current user | built |
+| `GET /api/agents` | List my agents | built |
+| `POST /api/agents` | Create an agent (grants nothing) | built |
+| `GET /api/agents/{id}` | One agent | built |
+| `PATCH /api/agents/{id}` | Edit an agent | built |
+| `DELETE /api/agents/{id}` | Delete an agent and its grants | built |
+| `GET /api/agents/{id}/permissions` | Read grants | built |
+| `PUT /api/agents/{id}/permissions` | Replace grants | built |
+| `PATCH /api/agents/{id}/permissions` | Set one grant | built |
+| `GET /api/tools` | Tool list (fetched from the MCP service) | built |
+| `POST /api/agents/{id}/runs` | Start a run, body `{input}`, returns `{run_id, root_run_id}` right away | built |
+| `GET /api/runs?root_run_id=` | Runs in one workflow | built |
+| `GET /api/runs/{run_id}` | Run status and output | built |
+| `GET /api/runs/{run_id}/messages` | Step-by-step history | built |
+| `GET /api/events?root_run_id=&after=` | Events for live activity | built |
 
-| Method and path | Purpose |
-| --- | --- |
-| `POST /api/auth/register` | Create a user, returns a token |
-| `POST /api/auth/login` | Returns a token |
-| `GET /api/me` | Current user |
-| `GET /api/agents` | List my agents |
-| `POST /api/agents` | Create an agent (grants nothing) |
-| `GET /api/agents/{id}` | One agent |
-| `PATCH /api/agents/{id}` | Edit an agent |
-| `DELETE /api/agents/{id}` | Delete an agent and its grants |
-| `GET /api/agents/{id}/permissions` | Read grants |
-| `PUT /api/agents/{id}/permissions` | Replace grants |
-| `PATCH /api/agents/{id}/permissions` | Set one grant, body `{key, value}` |
-| `GET /api/tools` | Tool list (fetched from the MCP service) |
-| `POST /api/agents/{id}/runs` | Start a run, body `{input}`, returns `{run_id}` right away |
-| `GET /api/runs?root_run_id=` | Runs in one workflow |
-| `GET /api/runs/{run_id}` | Run status and output |
-| `GET /api/runs/{run_id}/messages` | Step-by-step history |
-| `GET /api/events?root_run_id=&after=` | Events for live activity |
+### Shared objects
+
+**User**: `{"uid": "Kx3...", "username": "alice", "created_at": "2026-12-01T04:00:00Z"}`
+
+**Agent**:
+
+```json
+{"id": "aB12...", "name": "Writer", "description": "Turns sources into a short cited summary.",
+ "instructions": "You are a writer...", "model": null,
+ "skills": [{"id": "write_summary", "name": "Write summary", "description": "...", "tags": ["writing"]}],
+ "created_at": "2026-12-01T04:00:00Z", "updated_at": "2026-12-01T04:00:00Z"}
+```
+
+- `name` 1-100 chars, `description` up to 1000, `instructions` (the system prompt) 1-20,000, `model` null for the
+  server default. Up to 20 skills; skill `id` is 1-64 of letters, digits, `_`, `-`; `name` 1-100 chars.
+
+**Permissions**: `{"agent_id": "aB12...", "grants": {"mcp:web_search": true}, "updated_by": "Kx3...", "updated_at": "..."}`
+
+- `grants` maps a permission key to allowed or not. **A missing key means denied.** Keys are
+  `mcp:<tool_name>` (lowercase letters, digits, `_`) or `a2a:<agent_id>:<skill_id>`.
+- `updated_by` and `updated_at` are null if the grants were never set.
+
+### `POST /api/auth/register`
+
+No auth. Registration needs the shared registration key from the admin; changing that key never affects
+users who already registered.
+
+- Body: `{"username": str, "password": str, "registration_key": str}`. Username 3-32 of letters, digits,
+  `_`, `.`, `-` (stored lowercase, so case-insensitive); password 8-200 chars.
+- `201`: `{"token": str, "expires_in": 43200, "user": User}`
+- `403` `registration_closed` (no key configured on the server) or `bad_registration_key`
+- `409` `username_taken`
+- `422` `validation_error`
+
+```json
+// request
+{"username": "alice", "password": "correct-horse", "registration_key": "k3y-from-admin"}
+// 201
+{"token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...", "expires_in": 43200,
+ "user": {"uid": "Kx3...", "username": "alice", "created_at": "2026-12-01T04:00:00Z"}}
+```
+
+### `POST /api/auth/login`
+
+No auth.
+
+- Body: `{"username": str, "password": str}` (username is case-insensitive)
+- `200`: same as register
+- `401` `bad_credentials`: wrong username or password (same message for both)
+
+### `GET /api/me`
+
+- `200`: User
+- `401` `unauthorized`
+
+### `GET /api/agents`
+
+- `200`: list of Agent, oldest first
+
+### `POST /api/agents`
+
+Creates an agent with **no grants**: it can't call any tool until permissions are set.
+
+- Body: `{"name", "description"?, "instructions", "model"?, "skills"?}` (see Agent)
+- `201`: Agent
+- `422` `validation_error`
+
+```json
+// request
+{"name": "Writer", "description": "Turns sources into a short cited summary.",
+ "instructions": "You are a writer...",
+ "skills": [{"id": "write_summary", "name": "Write summary", "description": "Summarize sources."}]}
+```
+
+### `GET /api/agents/{id}`
+
+- `200`: Agent
+- `404` `not_found` (also for another user's agent)
+
+### `PATCH /api/agents/{id}`
+
+Changes only the fields present in the body (any of `name`, `description`, `instructions`, `model`, `skills`;
+`skills` replaces the whole list).
+
+- `200`: the updated Agent
+- `404`, `422`
+
+### `DELETE /api/agents/{id}`
+
+Deletes the agent and its grants. Its past runs and events are kept.
+
+- `204`: no body
+- `404`
+
+### `GET /api/agents/{id}/permissions`
+
+- `200`: Permissions (`grants` is `{}` for a new agent)
+- `404`
+
+### `PUT /api/agents/{id}/permissions`
+
+Replaces all grants.
+
+- Body: `{"grants": {"mcp:web_search": true, "a2a:aB12:write_summary": true}}`
+- `200`: Permissions
+- `404`; `422` for an invalid key
+
+### `PATCH /api/agents/{id}/permissions`
+
+Sets one grant, leaving the others alone. This is what a permission toggle calls; the change applies from the
+agent's very next tool call.
+
+- Body: `{"key": "mcp:notes_write", "value": false}`
+- `200`: Permissions (all grants, after the change)
+- `404`; `422` for an invalid key
+
+### `GET /api/tools`
+
+The MCP service's tools, for drawing permission toggles.
+
+- `200`: list of `{"name", "description", "permission_key", "input_schema"}`
+- `permission_key` is `mcp:<name>`, except `send_to_agent`, which is `null`: its keys are
+  `a2a:<agent_id>:<skill_id>`, one per skill of each of your other agents (from `GET /api/agents`).
+
+```json
+[{"name": "web_search", "description": "Search the web. Returns a list of {title, url, snippet}.",
+  "permission_key": "mcp:web_search", "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}}},
+ {"name": "send_to_agent", "description": "Ask another agent to do a task...", "permission_key": null,
+  "input_schema": {"type": "object"}}]
+```
+
+### Run objects
+
+**Run**:
+
+```json
+{"id": "EmxIDF8FkDHx5Xlm5V80", "agent_id": "demo-researcher", "trigger": "manual",
+ "parent_run_id": null, "root_run_id": "EmxIDF8FkDHx5Xlm5V80", "hop_count": 0,
+ "input": "What is WebAssembly used for?", "status": "done", "output": "WebAssembly (Wasm) is used for ...",
+ "error": null, "step_count": 5, "started_at": "2026-12-01T04:12:49.512Z", "finished_at": "2026-12-01T04:12:54.103Z"}
+```
+
+- `trigger`: `manual` (Run button), `a2a` (started by another agent's handoff), `schedule`.
+- A workflow is the runs sharing one `root_run_id`: the run you started plus the runs it handed work to
+  (`parent_run_id` links each to its caller, `hop_count` is its depth).
+- `output` is set when `done`; `error` when `failed` (step limit, exception, `timeout`, or
+  `interrupted (the server stopped mid-run)`).
+
+**Message** (one step of a run's history):
+
+```json
+{"seq": 1, "role": "model", "text": null,
+ "tool_calls": [{"id": "c1", "name": "web_search", "args": {"query": "WebAssembly uses"}}],
+ "tool_result": null, "ts": "2026-12-01T04:12:50.001Z"}
+```
+
+- `role` is `user` (the task), `model` (text and/or `tool_calls`), or `tool` (`tool_result`:
+  `{"id", "name", "content", "is_error"}`; `content` is the tool's output as text, at most ~4,000 chars).
+
+**Event** (live activity and audit log):
+
+```json
+{"id": "Dj35uV3Qo4XtIe4ERMSZ", "ts": "2026-12-01T04:12:50.334Z", "agent_id": "demo-researcher",
+ "run_id": "EmxIDF8FkDHx5Xlm5V80", "root_run_id": "EmxIDF8FkDHx5Xlm5V80",
+ "kind": "mcp", "action": "web_search", "target": "mcp:web_search",
+ "decision": "allowed", "reason": "granted", "latency_ms": 777}
+```
+
+- `kind` `mcp` (a tool call), `a2a` (a handoff via `send_to_agent`; `target` is `a2a:<agent>:<skill>`),
+  `agent` (`action` is `run_started`, `run_done` or `run_failed`), `scheduler`.
+- `decision` is `allowed` or `denied` for `mcp` and `a2a` events, null otherwise. **Show `denied` events
+  prominently with their `reason`** (e.g. `mcp:web_search is turned off for this agent`,
+  `mcp:notes_write is not granted to this agent`). An allowed call has `reason` `granted`, or, if the tool then
+  failed, a reason starting with `tool failed:`.
+
+### `POST /api/agents/{id}/runs`
+
+Starts the agent in the background and returns immediately.
+
+- Body: `{"input": str}` (1-20,000 chars)
+- `202`: `{"run_id": str, "root_run_id": str}` (equal for a run you start)
+- `404` (unknown agent or someone else's), `422`
+
+### `GET /api/runs?root_run_id=<id>`
+
+- `200`: list of Run in the workflow, oldest first (empty if it isn't yours)
+
+### `GET /api/runs/{run_id}`
+
+- `200`: Run
+- `404`
+
+### `GET /api/runs/{run_id}/messages`
+
+- `200`: list of Message in order
+- `404`
+
+### `GET /api/events?root_run_id=<id>&after=<ts>`
+
+- `after` (optional): ISO timestamp; only events strictly later are returned. Pass the `ts` of the last event
+  you received, exactly as returned.
+- `200`: `{"root_status": "running" | "done" | "failed", "events": [Event, ...]}`, oldest first
+- `404`: no such workflow, or not yours
+
+```json
+{"root_status": "running",
+ "events": [{"id": "...", "ts": "2026-12-01T04:12:51.020Z", "agent_id": "demo-researcher", "run_id": "...",
+             "root_run_id": "...", "kind": "mcp", "action": "list_agents", "target": "mcp:list_agents",
+             "decision": "allowed", "reason": "granted", "latency_ms": 12}]}
+```
 
 ## Public A2A
 

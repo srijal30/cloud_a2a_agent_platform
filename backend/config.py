@@ -22,3 +22,8 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001/mcp")
 AGENTS_URL = os.environ.get("AGENTS_URL", "http://localhost:8000").rstrip("/")
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
+TOKEN_TTL_S = 12 * 3600
+# Shared with trusted people so they can register. Empty = registration closed. Changing it
+# doesn't affect existing users, who log in with username and password only.
+REGISTRATION_KEY = os.environ.get("REGISTRATION_KEY", "")

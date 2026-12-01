@@ -68,7 +68,11 @@ async def run_guarded(tool_name: str, key: str, fn: Callable[..., Awaitable[Any]
                       kwargs: dict, headers: Mapping[str, str], kind: str = "mcp") -> ToolOutcome:
     ident = identity_from_headers(headers)
     _identity.set(ident)
-    decision = permissions.check_permission(ident.agent_id, key)
+    try:
+        decision = await asyncio.to_thread(permissions.check_permission, ident.agent_id, key)
+    except Exception as e:  # can't read grants: fail closed
+        log.exception("permission check failed")
+        decision = permissions.Decision(allow=False, reason=f"permission check failed: {type(e).__name__}")
 
     def event(**fields) -> EventDoc:
         return EventDoc(owner_uid=ident.owner_uid, agent_id=ident.agent_id, run_id=ident.run_id,

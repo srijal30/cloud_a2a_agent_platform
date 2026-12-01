@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend import config  # noqa: E402
 from backend.runtime.llm.base import Message  # noqa: E402
 from backend.runtime.service import RunRequest, start_run  # noqa: E402
+from db.users import get_user_by_username  # noqa: E402
 
 
 def print_message(msg: Message) -> None:
@@ -38,14 +39,17 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("agent_id")
     parser.add_argument("task")
-    parser.add_argument("--owner-uid", default="demo")
+    parser.add_argument("--user", default="demo", help="username of the agent's owner")
     args = parser.parse_args()
 
     if not config.GEMINI_API_KEY or not config.INTERNAL_TOKEN:
         sys.exit("GEMINI_API_KEY and INTERNAL_TOKEN must be set (put them in .env)")
+    found = get_user_by_username(args.user.lower())
+    if not found:
+        sys.exit(f"no user {args.user!r} (run scripts/seed.py)")
 
     outcome = await start_run(RunRequest(agent_id=args.agent_id, input=args.task, trigger="manual",
-                                         owner_uid=args.owner_uid), on_message=print_message)
+                                         owner_uid=found[0]), on_message=print_message)
     print(f"\n=== run {outcome.run_id}: {outcome.status} ===")
     print(outcome.output if outcome.status == "done" else outcome.error)
 

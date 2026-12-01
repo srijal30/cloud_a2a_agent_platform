@@ -1,8 +1,66 @@
 """API models for the runtime area. A2A models follow the A2A 1.0.0 JSON-RPC binding (subset)."""
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+# --- Runs, messages, events (frontend API) ---
+
+
+class RunCreate(BaseModel):
+    input: str = Field(min_length=1, max_length=20_000, description="The task for the agent.")
+
+
+class RunStarted(BaseModel):
+    run_id: str
+    root_run_id: str
+
+
+class RunOut(BaseModel):
+    id: str
+    agent_id: str
+    trigger: Literal["manual", "schedule", "a2a"]
+    parent_run_id: str | None
+    root_run_id: str
+    hop_count: int
+    input: str
+    status: Literal["running", "done", "failed"]
+    output: str | None
+    error: str | None
+    step_count: int
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class MessageOut(BaseModel):
+    seq: int
+    role: Literal["user", "model", "tool"]
+    text: str | None
+    tool_calls: list[dict] | None = Field(description="Model turns: [{id, name, args}].")
+    tool_result: dict | None = Field(description="Tool turns: {id, name, content, is_error}.")
+    ts: datetime
+
+
+class EventOut(BaseModel):
+    id: str
+    ts: datetime
+    agent_id: str
+    run_id: str
+    root_run_id: str
+    kind: Literal["mcp", "a2a", "agent", "scheduler"]
+    action: str
+    target: str | None
+    decision: Literal["allowed", "denied"] | None
+    reason: str | None
+    latency_ms: int | None
+
+
+class EventsOut(BaseModel):
+    root_status: Literal["running", "done", "failed"] = Field(
+        description="Status of the workflow's first run. Stop polling when it isn't 'running'.")
+    events: list[EventOut]
+
 
 # --- A2A objects ---
 

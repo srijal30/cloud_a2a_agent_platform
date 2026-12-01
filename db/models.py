@@ -13,6 +13,19 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class UserDoc(BaseModel):
+    username: str  # lowercase; unique via usernames/{username}
+    password_hash: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PermissionsDoc(BaseModel):
+    owner_uid: str
+    grants: dict[str, bool] = Field(default_factory=dict)
+    updated_by: str | None = None
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 class Skill(BaseModel):
     id: str
     name: str

@@ -1,6 +1,6 @@
 """runs/{run_id} and runs/{run_id}/messages/{seq}. Written by the backend only."""
 
-from db.client import get_client
+from db.client import get_client, where
 from db.models import MessageDoc, RunDoc, utcnow
 
 COLLECTION = "runs"
@@ -19,6 +19,14 @@ def get_run(run_id: str) -> RunDoc | None:
     return RunDoc(**snap.to_dict()) if snap.exists else None
 
 
+def list_runs_by_root(owner_uid: str, root_run_id: str) -> list[tuple[str, RunDoc]]:
+    """One workflow's runs as (run_id, run), oldest first. Equality filters only, so no composite index."""
+    query = where(where(get_client().collection(COLLECTION), "owner_uid", "==", owner_uid),
+                  "root_run_id", "==", root_run_id)
+    found = [(snap.id, RunDoc(**snap.to_dict())) for snap in query.stream()]
+    return sorted(found, key=lambda pair: pair[1].started_at)
+
+
 def finish_run(run_id: str, status: str, output: str | None, error: str | None, step_count: int) -> None:
     """A plain field update (no read first), so no transaction is needed."""
     get_client().collection(COLLECTION).document(run_id).update({
@@ -30,3 +38,9 @@ def finish_run(run_id: str, status: str, output: str | None, error: str | None, 
 def add_message(run_id: str, msg: MessageDoc) -> None:
     (get_client().collection(COLLECTION).document(run_id)
      .collection("messages").document(f"{msg.seq:04d}").set(msg.model_dump()))
+
+
+def list_messages(run_id: str) -> list[MessageDoc]:
+    """In seq order (document ids are zero-padded seq numbers)."""
+    snaps = get_client().collection(COLLECTION).document(run_id).collection("messages").stream()
+    return sorted((MessageDoc(**s.to_dict()) for s in snaps), key=lambda m: m.seq)

@@ -33,20 +33,24 @@ def setup(monkeypatch):
     return owners
 
 
-def test_lists_other_agents_of_same_owner(setup):
+def grant(monkeypatch, grants):
+    monkeypatch.setattr(permissions, "load_grants", lambda agent_id: grants if agent_id == "researcher" else {})
+
+
+def test_lists_other_agents_of_same_owner(setup, monkeypatch):
+    grant(monkeypatch, {"a2a:writer:write_summary": True, "a2a:writer:publish": True, "a2a:researcher:research": True})
     out = asyncio.run(a2a.list_agents())
     assert setup == ["u1"]
     assert [a["agent_id"] for a in out] == ["writer"]  # not itself, not agents without skills
     assert [s["id"] for s in out[0]["skills"]] == ["write_summary", "publish"]
 
 
-def test_hides_skills_the_caller_may_not_use(monkeypatch):
-    monkeypatch.setattr(permissions, "check_permission",
-                        lambda agent_id, key: permissions.Decision(key == "a2a:writer:write_summary", "test"))
+def test_hides_skills_not_granted_or_turned_off(monkeypatch):
+    grant(monkeypatch, {"a2a:writer:write_summary": True, "a2a:writer:publish": False})
     out = asyncio.run(a2a.list_agents())
     assert [s["id"] for s in out[0]["skills"]] == ["write_summary"]
 
 
 def test_hides_agents_with_no_allowed_skills(monkeypatch):
-    monkeypatch.setattr(permissions, "check_permission", lambda agent_id, key: permissions.Decision(False, "no"))
+    grant(monkeypatch, {"mcp:web_search": True})
     assert asyncio.run(a2a.list_agents()) == []
