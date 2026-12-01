@@ -17,22 +17,24 @@ from mcp_types import CallToolResult, TextContent
 
 from mcp_server import config
 from mcp_server.guard import run_guarded
-from mcp_server.tools import notes, web
+from mcp_server.tools import a2a, notes, web
 
 mcp = MCPServer("agent-platform-tools")
 
 
-def register(fn: Callable[..., Awaitable[Any]], key: str | None = None) -> None:
+def register(fn: Callable[..., Awaitable[Any]], key_fn: Callable[[dict], str] | None = None,
+             kind: str = "mcp") -> None:
     """Expose fn as an MCP tool whose every call goes through run_guarded.
 
     The handler takes fn's own parameters (so the input schema is generated from fn)
-    plus the MCP Context, which carries the request headers.
+    plus the MCP Context, which carries the request headers. The permission key is
+    mcp:<tool name>, or key_fn(arguments) for tools whose key depends on the call.
     """
     name = fn.__name__
-    perm_key = key or f"mcp:{name}"
 
     async def handler(ctx: Context, **kwargs: Any) -> CallToolResult:
-        outcome = await run_guarded(name, perm_key, fn, kwargs, ctx.headers or {})
+        perm_key = key_fn(kwargs) if key_fn else f"mcp:{name}"
+        outcome = await run_guarded(name, perm_key, fn, kwargs, ctx.headers or {}, kind=kind)
         return CallToolResult(content=[TextContent(type="text", text=outcome.text)], is_error=outcome.is_error)
 
     sig = inspect.signature(fn)
@@ -48,6 +50,8 @@ register(web.web_search)
 register(web.web_fetch)
 register(notes.notes_read)
 register(notes.notes_write)
+register(a2a.list_agents)
+register(a2a.send_to_agent, key_fn=a2a.permission_key, kind="a2a")
 
 
 class InternalTokenMiddleware:

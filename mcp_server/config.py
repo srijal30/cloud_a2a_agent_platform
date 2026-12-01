@@ -18,5 +18,6 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
+AGENTS_URL = os.environ.get("AGENTS_URL", "http://localhost:8000").rstrip("/")
 HOST = os.environ.get("MCP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8001"))  # Cloud Run sets PORT
