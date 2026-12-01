@@ -15,7 +15,7 @@ AGENT = {"name": "Helper", "description": "Helps.", "instructions": "Help."}
 
 
 class ScriptedLLM:
-    def __init__(self, api_key, model):
+    def __init__(self, *args, **kwargs):
         self.replies = [LLMReply(None, [ToolCall("c1", "echo", {"text": "hi"})], {"role": "model", "parts": []}),
                         LLMReply("all done", [], None)]
 
@@ -26,7 +26,7 @@ class ScriptedLLM:
 
 
 class FakeTools:
-    def __init__(self, url, token, ident):
+    def __init__(self, url, token, ident, google_auth=False):
         pass
 
     async def __aenter__(self):

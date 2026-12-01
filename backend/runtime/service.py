@@ -73,10 +73,16 @@ def _event(req: RunRequest, run_id: str, root_run_id: str, action: str, reason: 
         log.exception("failed to write event")
 
 
+def make_llm(model: str) -> GeminiLLM:
+    if config.GEMINI_BACKEND == "vertex":
+        return GeminiLLM(model, vertex_project=config.GCP_PROJECT, vertex_location=config.GEMINI_LOCATION)
+    return GeminiLLM(model, api_key=config.GEMINI_API_KEY)
+
+
 async def list_tools(owner_uid: str) -> list[ToolSpec]:
     """The MCP service's tool list, for permission toggles. Listing isn't permission-checked."""
     ident = RunIdentity(agent_id="", run_id="", root_run_id="", hop_count=0, owner_uid=owner_uid)
-    async with McpTools(config.MCP_URL, config.INTERNAL_TOKEN, ident) as tools:
+    async with McpTools(config.MCP_URL, config.INTERNAL_TOKEN, ident, google_auth=config.MCP_AUTH == "google") as tools:
         return await tools.list_tools()
 
 
@@ -113,8 +119,8 @@ async def _execute_run(req: RunRequest, created: _Created,
     ident = RunIdentity(agent_id=req.agent_id, run_id=run_id, root_run_id=root_run_id,
                         hop_count=req.hop_count, owner_uid=req.owner_uid)
     try:
-        llm = GeminiLLM(api_key=config.GEMINI_API_KEY, model=agent.model or config.GEMINI_MODEL)
-        async with McpTools(config.MCP_URL, config.INTERNAL_TOKEN, ident) as tools:
+        llm = make_llm(agent.model or config.GEMINI_MODEL)
+        async with McpTools(config.MCP_URL, config.INTERNAL_TOKEN, ident, google_auth=config.MCP_AUTH == "google") as tools:
             output = await asyncio.wait_for(
                 run_agent(Agent(agent.name, agent.instructions), req.input, llm, tools,
                           RunContext(run_id=run_id, save_message=save_message)),

@@ -1,10 +1,17 @@
-"""Gemini adapter. The only file that imports google-genai."""
+"""Gemini adapter. The only file that imports google-genai.
 
+Two ways to reach Gemini, same code otherwise:
+- Vertex AI (cloud): vertexai=True with project and location, authenticated as the runtime's service account. No key.
+- Gemini API key (local default): the AI Studio endpoint with GEMINI_API_KEY.
+"""
+
+import asyncio
 import json
+import random
 import uuid
 
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 
 from backend.runtime.llm.base import LLMReply, Message, ToolCall, ToolSpec
 
@@ -59,10 +66,27 @@ def _to_contents(messages: list[Message]) -> list[types.Content]:
     return contents
 
 
+RETRY_STATUS = {429, 500, 503}  # rate limited, or a temporary server problem
+RETRY_DELAYS_S = (2, 4, 8)
+
+
 class GeminiLLM:
-    def __init__(self, api_key: str, model: str):
-        self._client = genai.Client(api_key=api_key)
+    def __init__(self, model: str, api_key: str = "", vertex_project: str = "", vertex_location: str = "global"):
+        if vertex_project:
+            self._client = genai.Client(vertexai=True, project=vertex_project, location=vertex_location)
+        else:
+            self._client = genai.Client(api_key=api_key)
         self._model = model
+
+    async def _generate(self, contents, config):
+        """generate_content, retrying rate limits and temporary errors with backoff before giving up."""
+        for delay in (*RETRY_DELAYS_S, None):
+            try:
+                return await self._client.aio.models.generate_content(model=self._model, contents=contents, config=config)
+            except errors.APIError as e:
+                if delay is None or e.code not in RETRY_STATUS:
+                    raise
+                await asyncio.sleep(delay + random.uniform(0, 1))
 
     async def chat(self, system: str, messages: list[Message], tools: list[ToolSpec]) -> LLMReply:
         decls = [types.FunctionDeclaration(name=t.name, description=t.description,
@@ -73,8 +97,7 @@ class GeminiLLM:
             tools=[types.Tool(function_declarations=decls)] if decls else None,
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
-        resp = await self._client.aio.models.generate_content(
-            model=self._model, contents=_to_contents(messages), config=config)
+        resp = await self._generate(_to_contents(messages), config)
 
         if not resp.candidates or resp.candidates[0].content is None:
             reason = resp.candidates[0].finish_reason if resp.candidates else resp.prompt_feedback

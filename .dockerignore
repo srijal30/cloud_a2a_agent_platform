@@ -1,0 +1,17 @@
+# Keep secrets, local tooling and dev files out of images.
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.claude
+CLAUDE.md
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+tests
+scripts
+*.md
+docker-compose.yml
+firestore.indexes.json

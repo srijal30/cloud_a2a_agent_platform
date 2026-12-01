@@ -96,3 +96,51 @@ def test_raw_model_turn_replayed_and_tool_results_grouped():
     assert [c.role for c in contents] == ["user", "model", "user"]
     assert contents[1].parts[0].thought_signature == b"\x00\xffabc"
     assert [p.function_response.id for p in contents[2].parts] == ["c1", "c2"]
+
+
+# --- Gemini adapter: retries ---
+
+
+class _FakeModels:
+    def __init__(self, failures):
+        self.failures = list(failures)
+        self.calls = 0
+
+    async def generate_content(self, **kwargs):
+        self.calls += 1
+        if self.failures:
+            code = self.failures.pop(0)
+            from google.genai import errors
+            raise errors.ClientError(code, {"error": {"code": code, "message": "x", "status": "X"}})
+        return "response"
+
+
+def _llm_with(failures, monkeypatch):
+    from backend.runtime.llm import gemini
+    monkeypatch.setattr(gemini, "RETRY_DELAYS_S", (0, 0, 0))
+    monkeypatch.setattr(gemini.random, "uniform", lambda a, b: 0)
+    llm = gemini.GeminiLLM("m", api_key="k")
+    models = _FakeModels(failures)
+    llm._client = type("C", (), {"aio": type("A", (), {"models": models})()})()
+    return llm, models
+
+
+def test_rate_limits_are_retried_then_succeed(monkeypatch):
+    llm, models = _llm_with([429, 429], monkeypatch)
+    assert asyncio.run(llm._generate([], None)) == "response" and models.calls == 3
+
+
+def test_retries_give_up_after_three(monkeypatch):
+    from google.genai import errors
+    llm, models = _llm_with([429] * 4, monkeypatch)
+    with pytest.raises(errors.ClientError):
+        asyncio.run(llm._generate([], None))
+    assert models.calls == 4
+
+
+def test_other_errors_are_not_retried(monkeypatch):
+    from google.genai import errors
+    llm, models = _llm_with([403], monkeypatch)
+    with pytest.raises(errors.ClientError):
+        asyncio.run(llm._generate([], None))
+    assert models.calls == 1

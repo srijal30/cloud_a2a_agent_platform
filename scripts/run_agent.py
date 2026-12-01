@@ -42,8 +42,8 @@ async def main() -> None:
     parser.add_argument("--user", default="demo", help="username of the agent's owner")
     args = parser.parse_args()
 
-    if not config.GEMINI_API_KEY or not config.INTERNAL_TOKEN:
-        sys.exit("GEMINI_API_KEY and INTERNAL_TOKEN must be set (put them in .env)")
+    if not config.INTERNAL_TOKEN or (config.GEMINI_BACKEND != "vertex" and not config.GEMINI_API_KEY):
+        sys.exit("INTERNAL_TOKEN and GEMINI_API_KEY (or GEMINI_BACKEND=vertex) must be set (put them in .env)")
     found = get_user_by_username(args.user.lower())
     if not found:
         sys.exit(f"no user {args.user!r} (run scripts/seed.py)")

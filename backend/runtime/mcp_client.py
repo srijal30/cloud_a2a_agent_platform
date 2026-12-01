@@ -1,10 +1,15 @@
-"""MCP client for the agent loop. The only backend file that imports mcp (and its httpx2).
+"""MCP client for the agent loop. The only backend file that imports mcp (and its httpx2), and google-auth.
 
 One connection per run: open with `async with McpTools(...) as tools`, then pass `tools` to run_agent.
+
+With google_auth=True (MCP_AUTH=google, on Cloud Run) every request also carries a Google ID token for the
+MCP service's URL, so Cloud Run lets only the backend's service account through before our code even runs.
 """
 
+import asyncio
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 import httpx2
 from mcp import Client
@@ -26,9 +31,20 @@ class RunIdentity:
     owner_uid: str
 
 
+def _google_id_token(url: str) -> str:
+    """ID token whose audience is the service's base URL (what Cloud Run checks). Blocking."""
+    import google.auth.transport.requests
+    import google.oauth2.id_token
+
+    parsed = urlparse(url)
+    audience = f"{parsed.scheme}://{parsed.netloc}"
+    return google.oauth2.id_token.fetch_id_token(google.auth.transport.requests.Request(), audience)
+
+
 class McpTools:
-    def __init__(self, url: str, internal_token: str, ident: RunIdentity):
+    def __init__(self, url: str, internal_token: str, ident: RunIdentity, google_auth: bool = False):
         self._url = url
+        self._google_auth = google_auth
         self._headers = {
             "X-Internal-Token": internal_token,
             "X-Agent-Id": ident.agent_id,
@@ -41,6 +57,8 @@ class McpTools:
         self._client: Client | None = None
 
     async def __aenter__(self) -> "McpTools":
+        if self._google_auth:  # one token per run; they last an hour, runs at most ten minutes
+            self._headers["Authorization"] = f"Bearer {await asyncio.to_thread(_google_id_token, self._url)}"
         http = await self._stack.enter_async_context(httpx2.AsyncClient(headers=self._headers, timeout=TIMEOUT))
         self._client = await self._stack.enter_async_context(
             Client(streamable_http_client(self._url, http_client=http)))

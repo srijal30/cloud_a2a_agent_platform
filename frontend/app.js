@@ -27,6 +27,12 @@ function h(tag, props = {}, ...children) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Replace an element's children. Unlike replaceChildren, accepts nested arrays and skips null/false.
+function set(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity).filter((c) => c != null && c !== false)
+    .map((c) => (c instanceof Node ? c : String(c))));
+}
+
 // ---------- formatting ----------
 
 function fmtTime(iso) {
@@ -39,7 +45,8 @@ function ago(iso) {
   const s = (Date.now() - new Date(iso)) / 1000;
   if (s < 60) return "just now";
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 7200) return "1 hour ago";
+  if (s < 86400) return `${Math.floor(s / 3600)} hours ago`;
   return fmtTime(iso);
 }
 function snippet(text, n = 90) {
@@ -129,7 +136,8 @@ function runRow(r, nameOf) {
 
 // ---------- routing ----------
 
-const routes = { login: viewLogin, register: viewRegister, dashboard: viewDashboard, agents: viewAgents, logs: viewLogs, notes: viewNotes };
+const routes = { login: viewLogin, register: viewRegister, dashboard: viewDashboard, agents: viewAgents, run: viewRun, logs: viewLogs, notes: viewNotes };
+const WIDE = new Set(["notes"]); // routes that use the full window width
 const PUBLIC = new Set(["login", "register"]);
 let viewSeq = 0; // bumped on every navigation, so work for an old view (e.g. polling) stops
 let me = null;
@@ -142,11 +150,12 @@ async function render() {
   if (!auth.token && !PUBLIC.has(route)) { location.hash = "#/login"; return; }
   if (auth.token && PUBLIC.has(route)) { location.hash = "#/dashboard"; return; }
   renderNav(route);
-  app.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+  app.className = WIDE.has(route) ? "wide" : "";
+  set(app, h("p", { class: "muted" }, "Loading…"));
   try {
     await routes[route](seq);
   } catch (e) {
-    if (alive(seq)) app.replaceChildren(errorBox(e));
+    if (alive(seq)) set(app, errorBox(e));
   }
 }
 
@@ -161,8 +170,8 @@ function renderNav(route) {
   const link = (name, label) => h("a", { href: `#/${name}`, class: route === name ? "active" : "" }, label);
   const user = h("span", { class: "muted small" });
   loadMe().then((u) => { user.textContent = u.username; }).catch(() => {});
-  nav.replaceChildren(
-    link("dashboard", "Dashboard"), link("agents", "Agents"), link("logs", "Logs"), link("notes", "Notes"),
+  set(nav, 
+    link("dashboard", "Dashboard"), link("agents", "Agents"), link("run", "Run"), link("logs", "Logs"), link("notes", "Notes"),
     h("span", { class: "spacer" }), user,
     h("button", { class: "ghost small", onclick: () => { auth.clear(); me = null; location.hash = "#/login"; } }, "Log out"));
 }
@@ -195,7 +204,7 @@ function authForm(title, fields, submitFn, footer) {
       }
     },
   }, h("h1", {}, title), fields.map(([label, name]) => field(label, inputs[name])), error, button, footer);
-  app.replaceChildren(form);
+  set(app, form);
   inputs[fields[0][1]].focus();
 }
 
@@ -218,27 +227,75 @@ function viewRegister() {
 // ---------- dashboard ----------
 
 async function viewDashboard(seq) {
-  const [user, agents, runs, events] = await Promise.all([
-    loadMe(), api.listAgents(), api.recentRuns({ limit: 50 }), api.recentEvents({ limit: 200 })]);
+  const [user, agents, runs, events, notes] = await Promise.all([
+    loadMe(), api.listAgents(), api.recentRuns({ limit: 50 }), api.recentEvents({ limit: 200 }), api.listNotes()]);
   if (!alive(seq)) return;
   const nameOf = namer(agents);
   const dayAgo = Date.now() - 86_400_000;
-  const runs24 = runs.filter((r) => new Date(r.started_at) > dayAgo);
+  const runs24 = runs.filter((r) => new Date(r.started_at) > dayAgo).length;
   const denied = events.filter((e) => e.decision === "denied");
-  const denied24 = denied.filter((e) => new Date(e.ts) > dayAgo);
-  const stat = (label, value, href) => h(href ? "a" : "div", { class: "stat", href }, h("div", { class: "stat-value" }, value), h("div", { class: "muted small" }, label));
+  const denied24 = denied.filter((e) => new Date(e.ts) > dayAgo).length;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const more = (href, label) => h("p", { class: "more" }, h("a", { href }, label));
 
-  app.replaceChildren(
+  set(app,
     h("h1", {}, `Hi, ${user.username}`),
     h("p", { class: "muted" }, `Member since ${new Date(user.created_at).toLocaleDateString()}`),
-    h("div", { class: "stats" },
-      stat("Agents", agents.length, "#/agents"),
-      stat("Runs in the last 24 h", runs24.length),
-      stat("Denied calls in the last 24 h", denied24.length, "#/logs")),
-    section("Recent runs", runs.length ? h("div", { class: "list" }, runs.slice(0, 8).map((r) => runRow(r, nameOf)))
-      : empty("No runs yet. Open an agent and give it a task.")),
-    section("Recent denials", denied.length ? h("div", { class: "list" }, denied.slice(0, 5).map((e) => eventRow(e, nameOf)))
-      : empty("Nothing has been denied recently.")));
+
+    section("Recent runs",
+      h("p", { class: "muted small" }, `${plural(runs24, "run")} in the last 24 hours`),
+      runs.length ? h("div", { class: "list" }, runs.slice(0, 6).map((r) => runRow(r, nameOf)))
+        : empty("No runs yet."),
+      more("#/run", "All runs →")),
+
+    section("Recent denials",
+      h("p", { class: "muted small" }, `${plural(denied24, "denied call")} in the last 24 hours`),
+      denied.length ? h("div", { class: "list" }, denied.slice(0, 5).map((e) => eventRow(e, nameOf)))
+        : empty("Nothing has been denied recently."),
+      more("#/logs", "All logs →")),
+
+    section("Recently updated notes",
+      notes.length ? h("div", { class: "list" }, notes.slice(0, 5).map((n) => h("a", { class: "item note-row", href: `#/notes?n=${encodeURIComponent(n.name)}` },
+        h("code", { class: "strong" }, n.name),
+        h("span", { class: "muted small" }, `${ago(n.updated_at)} by ${n.updated_by === "user" ? "you" : nameOf(n.updated_by.replace(/^agent:/, ""))}`))))
+        : empty("No notes yet."),
+      more("#/notes", "All notes →")));
+}
+
+// ---------- runs ----------
+
+async function viewRun(seq) {
+  const PAGE = 20;
+  const [agents, first] = await Promise.all([api.listAgents(), api.recentRuns({ limit: PAGE })]);
+  if (!alive(seq)) return;
+  const nameOf = namer(agents);
+  let runs = first;
+  let hasMore = first.length === PAGE;
+  const list = h("div", { class: "list" });
+  const loadMore = h("button", {
+    onclick: async () => {
+      loadMore.disabled = true;
+      try {
+        const page = await api.recentRuns({ limit: PAGE, before: runs.at(-1).started_at });
+        runs = runs.concat(page);
+        hasMore = page.length === PAGE;
+        draw();
+      } catch (e) { alert(e.message); } finally { loadMore.disabled = false; }
+    },
+  }, "Load more");
+
+  function draw() {
+    set(list, runs.length ? runs.map((r) => runRow(r, nameOf)) : empty("No runs yet."));
+    loadMore.hidden = !hasMore;
+  }
+
+  draw();
+  set(app,
+    h("h1", {}, "Run Agent"),
+    runBox(agents, nameOf, new URLSearchParams(location.hash.split("?")[1] || "").get("agent")),
+    h("h1", { class: "section-gap" }, "History"),
+    h("p", { class: "muted small" }, "Every run, newest first, including runs started by other agents. Click one for its task and output."),
+    list, h("div", { class: "center" }, loadMore));
 }
 
 // ---------- agents ----------
@@ -266,15 +323,15 @@ async function viewAgents(seq) {
   const newButton = h("button", {
     class: "primary", onclick: () => {
       newButton.hidden = true;
-      createSlot.replaceChildren(agentForm(ctx, null, {}, {
+      set(createSlot, agentForm(ctx, null, {}, {
         onDone: render,
-        onCancel: () => { createSlot.replaceChildren(); newButton.hidden = false; },
+        onCancel: () => { set(createSlot); newButton.hidden = false; },
       }));
     },
   }, "New agent");
 
-  app.replaceChildren(
-    h("div", { class: "page-head" }, h("h1", {}, "Agents"), newButton),
+  set(app, 
+    h("div", { class: "page-head" }, h("h1", {}, "Edit Agents"), newButton),
     createSlot,
     agents.length ? h("div", { class: "cards" }, agents.map((a) => agentCard(a, ctx)))
       : empty("No agents yet. Create one to get started."));
@@ -394,7 +451,7 @@ function permissionsEditor(ctx, selfId, grants) {
             h("span", { class: "muted small" }, feature ? `set by "${feature}"` : firstSentence(t.description))));
       }));
 
-    el.replaceChildren(notesBox, agentsBox, toolsBox);
+    set(el, notesBox, agentsBox, toolsBox);
   }
 
   draw();
@@ -419,24 +476,42 @@ function permissionsSummary(ctx, grants) {
 function agentCard(agent, ctx) {
   const body = h("div", { class: "card-body" });
   let loaded = false;
+  let openInEdit = false;
+  // Buttons inside <summary> would also toggle the card, so they stop that and act themselves.
+  const headButton = (label, cls, action) => h("button", {
+    class: cls, onclick: (ev) => { ev.preventDefault(); ev.stopPropagation(); action(); },
+  }, label);
   const card = h("details", {
-    class: "card agent", ontoggle: () => { if (card.open && !loaded) { loaded = true; showDetails(); } },
+    class: "card agent", ontoggle: () => {
+      if (card.open && !loaded) { loaded = true; openInEdit ? startEdit() : showDetails(); }
+    },
   },
-    h("summary", {}, h("div", { class: "agent-head" }, h("strong", {}, agent.name), h("span", { class: "muted" }, agent.description))),
+    h("summary", {},
+      h("div", { class: "agent-head grow" }, h("strong", { class: "agent-name" }, agent.name), h("span", { class: "muted" }, agent.description)),
+      h("div", { class: "row head-actions" },
+        headButton("Run", "primary small", () => { location.hash = `#/run?agent=${encodeURIComponent(agent.id)}`; }),
+        headButton("Edit", "small", () => {
+          if (card.open && loaded) { startEdit(); return; }
+          openInEdit = true;
+          card.open = true; // fires toggle, which loads straight into the edit form
+        }))),
     body);
 
+  async function startEdit() {
+    set(body, h("p", { class: "muted" }, "Loading…"));
+    try { edit((await api.getPermissions(agent.id)).grants); } catch (e) { set(body, errorBox(e)); }
+  }
+
   async function showDetails() {
-    body.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+    set(body, h("p", { class: "muted" }, "Loading…"));
     try {
       const [perm, runs] = await Promise.all([api.getPermissions(agent.id), api.recentRuns({ limit: 5, agentId: agent.id })]);
       const runsBox = h("div");
-      const drawRuns = (list) => runsBox.replaceChildren(list.length
+      const drawRuns = (list) => set(runsBox, list.length
         ? h("div", { class: "list" }, list.map((r) => runRow(r, ctx.nameOf))) : empty("No runs yet."));
       drawRuns(runs);
-      const refreshRuns = async () => drawRuns(await api.recentRuns({ limit: 5, agentId: agent.id }));
 
-      body.replaceChildren(
-        runPanel(agent, ctx, refreshRuns),
+      set(body, 
         section("Permissions", permissionsSummary(ctx, perm.grants)),
         section("Instructions", h("pre", { class: "prose" }, agent.instructions)),
         section("Recent runs", runsBox),
@@ -444,12 +519,12 @@ function agentCard(agent, ctx) {
           h("button", { onclick: () => edit(perm.grants) }, "Edit"),
           h("button", { class: "danger", onclick: remove }, "Delete")));
     } catch (e) {
-      body.replaceChildren(errorBox(e));
+      set(body, errorBox(e));
     }
   }
 
   function edit(grants) {
-    body.replaceChildren(agentForm(ctx, agent, grants, { onDone: render, onCancel: showDetails }));
+    set(body, agentForm(ctx, agent, grants, { onDone: render, onCancel: showDetails }));
   }
 
   async function remove() {
@@ -460,8 +535,12 @@ function agentCard(agent, ctx) {
   return card;
 }
 
-function runPanel(agent, ctx, onFinished) {
-  const input = h("textarea", { rows: 2, maxlength: 20000, placeholder: `Give ${agent.name} a task…` });
+// Run any agent: pick it, give it a task, watch live activity, see the output.
+function runBox(agents, nameOf, preselect = null) {
+  if (!agents.length) return empty("Create an agent first, then run it here.");
+  const select = h("select", {}, agents.map((a) => h("option", { value: a.id }, a.name)));
+  if (preselect && agents.some((a) => a.id === preselect)) select.value = preselect;
+  const input = h("textarea", { rows: 3, maxlength: 20000, placeholder: "What should the agent do?" });
   const button = h("button", { class: "primary" }, "Run");
   const out = h("div", { class: "run-out" });
 
@@ -469,37 +548,42 @@ function runPanel(agent, ctx, onFinished) {
     const task = input.value.trim();
     if (!task) { input.focus(); return; }
     button.disabled = true;
-    const status = h("p", { class: "muted small" }, "Starting…");
+    select.disabled = true;
+    const status = h("p", { class: "muted" }, "Starting…");
     const feed = h("ol", { class: "feed" });
     const result = h("div");
-    out.replaceChildren(status, feed, result);
+    set(out, status, feed, result);
     const seq = viewSeq;
     try {
-      const { root_run_id } = await api.startRun(agent.id, task);
-      status.textContent = "Running… (live activity below)";
+      const { root_run_id } = await api.startRun(select.value, task);
+      status.textContent = `Running ${nameOf(select.value)}… (live activity below)`;
       let after = null;
       let state = "running";
       while (state === "running" && alive(seq)) {
         await sleep(1000);
         const res = await api.workflowEvents(root_run_id, after);
-        for (const e of res.events) { feed.append(feedLine(e, ctx.nameOf)); after = e.ts; }
+        for (const e of res.events) { feed.append(feedLine(e, nameOf)); after = e.ts; }
         state = res.root_status;
       }
       if (!alive(seq)) return;
       const run = await api.getRun(root_run_id);
-      status.replaceChildren(statusPill(run.status), ` · ${run.step_count} steps`);
-      result.replaceChildren(run.status === "done"
-        ? h("pre", { class: "prose output" }, run.output)
+      set(status, statusPill(run.status), ` ${nameOf(run.agent_id)} · ${run.step_count} steps`);
+      set(result, run.status === "done"
+        ? [h("div", { class: "label" }, "Output"), h("pre", { class: "prose output" }, run.output)]
         : h("p", { class: "error" }, run.error));
-      onFinished?.().catch?.(() => {});
     } catch (e) {
-      status.replaceChildren(errorBox(e));
+      set(status, errorBox(e));
     } finally {
       button.disabled = false;
+      select.disabled = false;
     }
   });
 
-  return h("div", { class: "run-panel" }, h("div", { class: "row" }, input, button), out);
+  return h("div", { class: "card run-box" },
+    field("Agent", select),
+    field("Task", input),
+    h("div", { class: "row" }, button),
+    out);
 }
 
 // Create (agent = null) or edit an agent, including its permissions. Saved together on submit.
@@ -571,13 +655,13 @@ async function viewLogs(seq) {
 
   function draw() {
     const shown = deniedOnly ? events.filter((e) => e.decision === "denied") : events;
-    list.replaceChildren(...(shown.length ? shown.map((e) => eventRow(e, nameOf))
+    set(list, ...(shown.length ? shown.map((e) => eventRow(e, nameOf))
       : [empty(deniedOnly ? "No denied events in what's loaded." : "No activity yet.")]));
     more.hidden = !hasMore;
   }
 
   draw();
-  app.replaceChildren(
+  set(app, 
     h("div", { class: "page-head" }, h("h1", {}, "Logs"),
       h("label", { class: "toggle" },
         h("input", { type: "checkbox", onchange: (e) => { deniedOnly = e.target.checked; draw(); } }), "Denied only")),
@@ -585,7 +669,78 @@ async function viewLogs(seq) {
     list, h("div", { class: "center" }, more));
 }
 
+// ---------- markdown (safe subset) ----------
+
+// Renders a small Markdown subset straight to DOM nodes (never HTML strings), so note text can't inject markup.
+// Supports headings, paragraphs, **bold**, *italic*, `code`, fenced code blocks, lists, quotes, rules, links.
+function renderMarkdown(text) {
+  const root = h("div", { class: "markdown" });
+  const lines = (text || "").replace(/\r\n/g, "\n").split("\n");
+  let i = 0;
+  let para = [];
+  const flush = () => { if (para.length) { root.append(h("p", {}, inline(para.join(" ")))); para = []; } };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    let m;
+    if (/^```/.test(line)) {
+      flush();
+      const code = [];
+      for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
+      root.append(h("pre", { class: "code" }, h("code", {}, code.join("\n"))));
+      i++;
+    } else if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
+      flush();
+      root.append(h(`h${Math.min(m[1].length + 1, 6)}`, { class: "md-h" }, inline(m[2])));
+      i++;
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      flush(); root.append(h("hr")); i++;
+    } else if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+      flush();
+      const ordered = /^\s*\d/.test(line);
+      const items = [];
+      for (; i < lines.length && (m = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/)); i++) items.push(h("li", {}, inline(m[2])));
+      root.append(h(ordered ? "ol" : "ul", {}, items));
+    } else if (/^>\s?/.test(line)) {
+      flush();
+      const quote = [];
+      for (; i < lines.length && /^>\s?/.test(lines[i]); i++) quote.push(lines[i].replace(/^>\s?/, ""));
+      root.append(h("blockquote", {}, inline(quote.join(" "))));
+    } else if (!line.trim()) {
+      flush(); i++;
+    } else {
+      para.push(line.trim()); i++;
+    }
+  }
+  flush();
+  return root;
+}
+
+function inline(text) {
+  const out = [];
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[[^\]]+\]\([^)\s]+\))/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const t = m[0];
+    if (m[1]) out.push(h("code", {}, t.slice(1, -1)));
+    else if (m[2]) out.push(h("strong", {}, inline(t.slice(2, -2))));
+    else if (m[3]) out.push(h("em", {}, inline(t.slice(1, -1))));
+    else {
+      const [, label, url] = t.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+      out.push(/^(https?:|mailto:)/i.test(url) ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, label) : t);
+    }
+    last = m.index + t.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 // ---------- notes ----------
+
+// Chat-app layout: a sidebar of notes on the left, the selected note filling the right.
+let notesView = "preview"; // "preview" or "raw", remembered while the page is open
 
 async function viewNotes(seq) {
   const [agents, notes] = await Promise.all([api.listAgents(), api.listNotes()]);
@@ -593,71 +748,123 @@ async function viewNotes(seq) {
   if (!alive(seq)) return;
   const nameOf = namer(agents);
 
-  // Which agents can use each note, from their grants.
   const access = {};
   agents.forEach((a, i) => {
-    const s = grantsToState(perms[i].grants);
-    if (!s.notesOn) return;
-    for (const [note, level] of Object.entries(s.noteAccess)) (access[note] ||= []).push(`${a.name} (${level === "write" ? "read & write" : "read"})`);
+    const st = grantsToState(perms[i].grants);
+    if (!st.notesOn) return;
+    for (const [note, level] of Object.entries(st.noteAccess)) {
+      (access[note] ||= []).push(`${a.name} (${level === "write" ? "read & write" : "read"})`);
+    }
   });
 
-  const createSlot = h("div");
-  const newButton = h("button", { class: "primary", onclick: () => { newButton.hidden = true; createSlot.replaceChildren(noteCreateForm()); } }, "New note");
+  const wanted = new URLSearchParams(location.hash.split("?")[1] || "").get("n");
+  let selected = notes.find((n) => n.name === wanted) ? wanted : notes[0]?.name || null;
+  const sidebar = h("aside", { class: "notes-sidebar" });
+  const pane = h("section", { class: "notes-pane" });
 
-  function noteCreateForm() {
-    const name = h("input", { required: true, maxlength: 64, pattern: "[a-z0-9][a-z0-9-]*", placeholder: "e.g. research-log" });
-    const text = h("textarea", { rows: 5, maxlength: 20000 });
-    const error = h("p", { class: "error", hidden: true });
-    return h("form", {
-      class: "card form", onsubmit: async (ev) => {
-        ev.preventDefault();
-        error.hidden = true;
-        try { await api.createNote(name.value.trim(), text.value); render(); }
-        catch (e) { error.textContent = e.message; error.hidden = false; }
-      },
-    },
-      h("h2", {}, "New note"),
-      field("Name", name, "Lowercase letters, digits and '-'. This is how agents and instructions refer to it, and it can't be changed later."),
-      field("Text", text),
-      error,
-      h("div", { class: "row" }, h("button", { class: "primary", type: "submit" }, "Create note"),
-        h("button", { type: "button", onclick: () => { createSlot.replaceChildren(); newButton.hidden = false; } }, "Cancel")));
+  function select(name) {
+    selected = name;
+    drawSidebar();
+    const note = notes.find((n) => n.name === name);
+    if (note) showNote(note); else showEmpty();
   }
 
-  function noteItem(n) {
-    const body = h("div");
+  function drawSidebar() {
+    set(sidebar,
+      h("div", { class: "notes-sidebar-head" },
+        h("h1", {}, "Notes"),
+        h("button", { class: "primary small", onclick: () => { selected = null; drawSidebar(); showCreate(); } }, "New")),
+      notes.length
+        ? h("div", { class: "notes-items" }, notes.map((n) => h("button", {
+          class: `note-link ${n.name === selected ? "active" : ""}`, onclick: () => select(n.name),
+        }, h("span", { class: "note-link-name" }, n.name), h("span", { class: "muted small" }, ago(n.updated_at)))))
+        : h("p", { class: "muted small pad" }, "No notes yet."));
+  }
+
+  function showNote(n) {
     const who = n.updated_by === "user" ? "you" : nameOf(n.updated_by.replace(/^agent:/, ""));
-    function show() {
-      body.replaceChildren(
-        h("pre", { class: "prose" }, n.text || "(empty)"),
-        h("div", { class: "row" },
-          h("span", { class: "muted small grow" }, access[n.name] ? `Used by ${access[n.name].join(", ")}` : "No agent can use this note yet."),
-          h("button", { class: "small", onclick: editMode }, "Edit"),
-          h("button", { class: "small danger", onclick: remove }, "Delete")));
-    }
-    function editMode() {
-      const text = h("textarea", { rows: 8, maxlength: 20000 });
-      text.value = n.text;
-      body.replaceChildren(text, h("div", { class: "row" },
-        h("button", { class: "primary small", onclick: async () => {
-          try { Object.assign(n, await api.updateNote(n.name, text.value)); show(); } catch (e) { alert(e.message); }
-        } }, "Save"),
-        h("button", { class: "small", onclick: show }, "Cancel")));
-    }
-    async function remove() {
-      if (!confirm(`Delete the note ${n.name}? Agents that use it will get "no note named ${n.name}".`)) return;
-      try { await api.deleteNote(n.name); render(); } catch (e) { alert(e.message); }
-    }
-    show();
-    return h("div", { class: "item note" },
-      h("div", { class: "row" }, h("code", { class: "strong" }, n.name),
-        h("span", { class: "muted small grow right" }, `updated ${ago(n.updated_at)} by ${who}`)),
+    const body = h("div", { class: "note-body" });
+    const toggle = h("div", { class: "segmented" },
+      ["preview", "raw"].map((mode) => h("button", {
+        class: notesView === mode ? "active" : "",
+        onclick: () => { notesView = mode; showNote(n); },
+      }, mode === "preview" ? "Preview" : "Raw")));
+    set(body, !n.text ? empty("This note is empty.")
+      : notesView === "preview" ? renderMarkdown(n.text) : h("pre", { class: "raw" }, n.text));
+
+    set(pane,
+      h("header", { class: "note-head" },
+        h("div", { class: "grow" },
+          h("h2", { class: "note-title" }, n.name),
+          h("p", { class: "muted small" }, `Updated ${ago(n.updated_at)} by ${who} · `,
+            access[n.name] ? `Used by ${access[n.name].join(", ")}` : "No agent can use this note yet")),
+        toggle,
+        h("button", { onclick: () => editNote(n) }, "Edit"),
+        h("button", { class: "danger", onclick: () => removeNote(n) }, "Delete")),
       body);
   }
 
-  app.replaceChildren(
-    h("div", { class: "page-head" }, h("h1", {}, "Notes"), newButton),
-    h("p", { class: "muted small" }, "Your notes. Agents can read or write only the notes you give them in their permissions."),
-    createSlot,
-    notes.length ? h("div", { class: "list" }, notes.map(noteItem)) : empty("No notes yet."));
+  function editNote(n) {
+    const text = h("textarea", { class: "note-editor", maxlength: 20000 });
+    text.value = n.text;
+    const error = h("p", { class: "error", hidden: true });
+    set(pane,
+      h("header", { class: "note-head" },
+        h("h2", { class: "note-title grow" }, n.name),
+        h("button", { class: "primary", onclick: async () => {
+          try { Object.assign(n, await api.updateNote(n.name, text.value)); select(n.name); }
+          catch (e) { error.textContent = e.message; error.hidden = false; }
+        } }, "Save"),
+        h("button", { onclick: () => showNote(n) }, "Cancel")),
+      error,
+      h("p", { class: "muted small" }, "Markdown is supported: # headings, **bold**, *italic*, `code`, lists, links."),
+      text);
+    text.focus();
+  }
+
+  async function removeNote(n) {
+    if (!confirm(`Delete the note ${n.name}? Agents that use it will get "no note named ${n.name}".`)) return;
+    try {
+      await api.deleteNote(n.name);
+      notes.splice(notes.indexOf(n), 1);
+      select(notes[0]?.name || null);
+    } catch (e) { alert(e.message); }
+  }
+
+  function showCreate() {
+    const name = h("input", { required: true, maxlength: 64, pattern: "[a-z0-9][a-z0-9\\-]*", placeholder: "e.g. research-log" });
+    const text = h("textarea", { class: "note-editor", maxlength: 20000 });
+    const error = h("p", { class: "error", hidden: true });
+    set(pane, h("form", {
+      class: "note-create",
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        error.hidden = true;
+        try {
+          const created = await api.createNote(name.value.trim(), text.value);
+          notes.unshift(created);
+          select(created.name);
+        } catch (e) { error.textContent = e.message; error.hidden = false; }
+      },
+    },
+      h("header", { class: "note-head" },
+        h("h2", { class: "grow" }, "New note"),
+        h("button", { class: "primary", type: "submit" }, "Create"),
+        h("button", { type: "button", onclick: () => select(notes[0]?.name || null) }, "Cancel")),
+      field("Name", name, "Lowercase letters, digits and '-'. Agents and instructions refer to the note by this name, and it can't be changed later."),
+      h("span", { class: "label" }, "Text (Markdown supported)"),
+      text,
+      error));
+    name.focus();
+  }
+
+  function showEmpty() {
+    set(pane, h("div", { class: "notes-empty" },
+      h("h2", {}, "No note selected"),
+      h("p", { class: "muted" }, "Notes are text you share with agents: a style guide they read, or a log they append to. Agents can use only the notes you give them in their permissions."),
+      h("button", { class: "primary", onclick: () => { selected = null; drawSidebar(); showCreate(); } }, "New note")));
+  }
+
+  set(app, h("div", { class: "notes-layout" }, sidebar, pane));
+  select(selected);
 }

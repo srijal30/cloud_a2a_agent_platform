@@ -17,10 +17,16 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
+# GEMINI_BACKEND=vertex (cloud): Vertex AI as the service account, no key. Empty (local default): GEMINI_API_KEY.
+GEMINI_BACKEND = os.environ.get("GEMINI_BACKEND", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_LOCATION = os.environ.get("GEMINI_LOCATION", "global")  # gemini-3.5-flash-lite is only on Vertex's global endpoint
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GCP_PROJECT = os.environ.get("GCP_PROJECT", "")
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8001/mcp")
 AGENTS_URL = os.environ.get("AGENTS_URL", "http://localhost:8000").rstrip("/")
+# "google" on Cloud Run: send a Google ID token to the (private) MCP service. Empty locally.
+MCP_AUTH = os.environ.get("MCP_AUTH", "")
 INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 TOKEN_TTL_S = 12 * 3600
